@@ -15,9 +15,11 @@ struct ReleaseMetadata {
 #[derive(Serialize, Deserialize)]
 struct Artifact {
     name: String,
-    size: u64,
-    sha256: String,
+    platform: String,
+    architecture: String,
     kind: String,
+    sha256: String,
+    size: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -26,8 +28,6 @@ struct Manifest {
     version: String,
     channel: String,
     release_date: String,
-    platform: String,
-    architecture: String,
     artifacts: Vec<Artifact>,
 }
 
@@ -193,7 +193,7 @@ fn extract_release_notes(
     let mut notes = Vec::new();
     let mut capture = false;
     for line in content.lines() {
-        if line.starts_with("## [") {
+        if line.starts_with("## ") {
             if line.contains(version) {
                 capture = true;
                 notes.push(line.to_string());
@@ -368,7 +368,7 @@ fn handle_dist() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // --- 2. Generate Portable Archive ---
-    let archive_base_name = format!("bunzo-v{}-{}-{}", version, platform, arch);
+    let archive_base_name = format!("bunzo-{}-{}-{}", version, platform, arch);
     let archive_name = if platform == "windows" {
         format!("{}.zip", archive_base_name)
     } else {
@@ -392,9 +392,11 @@ fn handle_dist() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut artifacts = vec![Artifact {
         name: archive_name.clone(),
-        size: fs::metadata(&archive_path)?.len(),
-        sha256: checksum,
+        platform: platform.to_string(),
+        architecture: arch.to_string(),
         kind: "portable".to_string(),
+        sha256: checksum,
+        size: fs::metadata(&archive_path)?.len(),
     }];
 
     // --- 3. Windows-Specific Installer Packaging ---
@@ -449,9 +451,11 @@ fn handle_dist() -> Result<(), Box<dyn std::error::Error>> {
 
         artifacts.push(Artifact {
             name: installer_name.clone(),
-            size: fs::metadata(&installer_path)?.len(),
-            sha256: inst_checksum,
+            platform: platform.to_string(),
+            architecture: arch.to_string(),
             kind: "installer".to_string(),
+            sha256: inst_checksum,
+            size: fs::metadata(&installer_path)?.len(),
         });
     }
 
@@ -473,8 +477,6 @@ fn handle_dist() -> Result<(), Box<dyn std::error::Error>> {
         version: version.clone(),
         channel: channel.to_string(),
         release_date,
-        platform: platform.to_string(),
-        architecture: arch.to_string(),
         artifacts,
     };
     let manifest_json = serde_json::to_string_pretty(&manifest)?;
@@ -518,9 +520,9 @@ fn handle_validate() -> Result<(), Box<dyn std::error::Error>> {
 
     // 2. Verify file presence
     let archive_name = if platform == "windows" {
-        format!("bunzo-v{}-{}-{}.zip", version, platform, arch)
+        format!("bunzo-{}-{}-{}.zip", version, platform, arch)
     } else {
-        format!("bunzo-v{}-{}-{}.tar.gz", version, platform, arch)
+        format!("bunzo-{}-{}-{}.tar.gz", version, platform, arch)
     };
     let archive_path = staging_root.join("portable").join(&archive_name);
     let checksum_path = staging_root
@@ -556,28 +558,90 @@ fn handle_validate() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // 3. Verify version consistency in metadata, manifest and docs
-    let meta_content = fs::read_to_string(&meta_path)?;
-    if !meta_content.contains(&version) {
-        return Err("Validation failed: version mismatch in release-metadata.json".into());
+    let meta_str = fs::read_to_string(&meta_path)?;
+    let meta_obj: serde_json::Value = serde_json::from_str(&meta_str)?;
+    let meta_ver = meta_obj["version"].as_str().ok_or(
+        "Validation failed: version field missing or not a string in release-metadata.json",
+    )?;
+    if meta_ver != version {
+        return Err(format!(
+            "Validation failed: version mismatch in release-metadata.json. Expected '{}', got '{}'",
+            version, meta_ver
+        )
+        .into());
     }
 
-    let manifest_content = fs::read_to_string(&manifest_path)?;
-    if !manifest_content.contains(&version) {
-        return Err("Validation failed: version mismatch in manifest.json".into());
+    let manifest_str = fs::read_to_string(&manifest_path)?;
+    let manifest_obj: serde_json::Value = serde_json::from_str(&manifest_str)?;
+    let manifest_ver = manifest_obj["version"]
+        .as_str()
+        .ok_or("Validation failed: version field missing or not a string in manifest.json")?;
+    if manifest_ver != version {
+        return Err(format!(
+            "Validation failed: version mismatch in manifest.json. Expected '{}', got '{}'",
+            version, manifest_ver
+        )
+        .into());
     }
 
-    let docs_path = Path::new("docs/getting_started.md");
-    if docs_path.exists() {
-        let docs_content = fs::read_to_string(docs_path)?;
-        if !docs_content.contains(&version) {
+    let changelog_content = fs::read_to_string("CHANGELOG.md")?;
+    if !changelog_content.contains(&format!("[v{}]", version))
+        && !changelog_content.contains(&format!("[{}]", version))
+    {
+        return Err(format!(
+            "Validation failed: CHANGELOG.md does not contain current version '[v{}]' or '[{}]'",
+            version, version
+        )
+        .into());
+    }
+
+    let docs_to_check = ["docs/getting_started.md", "docs/release_engineering.md"];
+    for doc in &docs_to_check {
+        let doc_path = Path::new(doc);
+        if doc_path.exists() {
+            let content = fs::read_to_string(doc_path)?;
+            if !content.contains(&version) {
+                return Err(format!(
+                    "Validation failed: documentation file '{}' does not contain current version '{}'",
+                    doc, version
+                ).into());
+            }
+        } else {
             return Err(
-                "Validation failed: docs/getting_started.md does not contain current version"
-                    .into(),
+                format!("Validation failed: documentation file '{}' is missing", doc).into(),
             );
         }
     }
 
-    // 4. Verify checksum matching
+    // 4. Verify CLI version output matches target version
+    let bin_name = if platform == "windows" {
+        "bzc.exe"
+    } else {
+        "bzc"
+    };
+    let bin_path = Path::new("target/release").join(bin_name);
+    if bin_path.exists() {
+        println!("Checking CLI --version output...");
+        let output = std::process::Command::new(&bin_path)
+            .arg("--version")
+            .output()?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if !stdout.contains(&version) {
+            return Err(format!(
+                "Validation failed: CLI --version output does not contain expected version '{}'. Output:\n{}",
+                version, stdout
+            ).into());
+        }
+        println!("CLI --version matches expected version '{}'.", version);
+    } else {
+        return Err(format!(
+            "Validation failed: built binary not found at {}",
+            bin_path.display()
+        )
+        .into());
+    }
+
+    // 5. Verify checksum matching
     let calculated_hash = compute_sha256(&archive_path)?;
     let saved_checksum_content = fs::read_to_string(&checksum_path)?;
     if !saved_checksum_content.contains(&calculated_hash) {
@@ -600,13 +664,8 @@ fn handle_validate() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    // 5. Inspect archive contents
+    // 6. Inspect archive contents
     println!("Inspecting archive contents...");
-    let bin_name = if platform == "windows" {
-        "bzc.exe"
-    } else {
-        "bzc"
-    };
     let expected_entries = [bin_name, "LICENSE", "README.md", "CHANGELOG.md"];
     let expected_prefixes = ["examples/", "docs/", "stdlib/", "runtime/"];
 
@@ -696,9 +755,9 @@ fn handle_release() -> Result<(), Box<dyn std::error::Error>> {
     let version = get_version()?;
     let (platform, arch) = get_platform_info();
     let archive_name = if platform == "windows" {
-        format!("bunzo-v{}-{}-{}.zip", version, platform, arch)
+        format!("bunzo-{}-{}-{}.zip", version, platform, arch)
     } else {
-        format!("bunzo-v{}-{}-{}.tar.gz", version, platform, arch)
+        format!("bunzo-{}-{}-{}.tar.gz", version, platform, arch)
     };
 
     println!("\n==================================\n");
@@ -726,8 +785,6 @@ fn handle_merge(dir1: &str, dir2: &str, out_dir: &str) -> Result<(), Box<dyn std
     let mut m1: Manifest = serde_json::from_str(&m1_content)?;
     let m2: Manifest = serde_json::from_str(&m2_content)?;
 
-    m1.platform = "multi".to_string();
-    m1.architecture = "multi".to_string();
     m1.artifacts.extend(m2.artifacts);
 
     let out_manifest_dir = Path::new(out_dir).join("release/manifests");

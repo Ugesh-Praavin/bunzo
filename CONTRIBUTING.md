@@ -238,6 +238,18 @@ cargo test test_name
 
 ---
 
+## Release Guidelines & Verification
+
+If you are a core maintainer preparing a release, please follow the automated release workflow described in the [Release Engineering Guide](docs/release_engineering.md).
+
+Before pushing a tag to upstream:
+1. Ensure `cargo fmt --check`, `cargo clippy`, and `cargo test` pass.
+2. Run `cargo xtask release` locally on a Windows platform. This compiles `bzc`, packages release assets, outputs `release/` staging, and runs version validation checks.
+3. Verify that the generated zip file is named exactly `bunzo-<version>-windows-x64.zip`.
+4. Check that all 7 required files exist in `release/` and that the checksums and manifest are generated correctly.
+
+---
+
 ## Getting Help
 
 - **Questions?** Open a [Discussion](https://github.com/ugeshpraavin/bunzo/discussions).

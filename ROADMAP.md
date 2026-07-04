@@ -23,5 +23,11 @@
 ## v0.6.0 (Completed)
 * Modules
 
+## v0.8.0 (Completed)
+* Polished Command Line Interface
+* Automated GitHub Releases Workflow
+* Release Staging & Verification Pipeline
+* Self-contained Windows Installer
+
 ## v1.0.0
 Stable Release
