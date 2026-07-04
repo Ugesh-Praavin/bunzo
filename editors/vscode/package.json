@@ -3,7 +3,7 @@
     "displayName": "Bunzo",
     "description": "Official rich language support, syntax highlighting, and LSP integration for the Bunzo programming language.",
     "version": "0.8.0",
-    "publisher": "UgeshPraaavinD",
+    "publisher": "UgeshPraavinD",
     "engines": {
         "vscode": "^1.75.0"
     },

@@ -1,6 +1,6 @@
 <p align="center">
   <!-- TODO: Replace with actual Bunzo logo -->
-  <img src="docs/assets/logo-placeholder.png" alt="Bunzo Logo" width="200" />
+  <img src="docs/Icon.png" alt="Bunzo Logo" width="200" />
 </p>
 
 <h1 align="center">Bunzo Programming Language</h1>
