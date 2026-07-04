@@ -1,31 +1,62 @@
 {
-    "name": "vscode-bunzo",
-    "displayName": "Bunzo Language Support",
-    "description": "Rich language support for the Bunzo programming language.",
-    "version": "0.1.0",
-    "publisher": "ugesh-praavin",
+    "name": "bunzo",
+    "displayName": "Bunzo",
+    "description": "Official rich language support, syntax highlighting, and LSP integration for the Bunzo programming language.",
+    "version": "0.8.0",
+    "publisher": "UgeshPraaavinD",
     "engines": {
         "vscode": "^1.75.0"
     },
     "categories": [
-        "Programming Languages",
-        "Linters",
-        "Formatters"
+        "Programming Languages"
     ],
-    "activationEvents": [],
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/Ugesh-Praavin/bunzo.git"
+    },
+    "homepage": "https://bunzo.dev",
+    "bugs": {
+        "url": "https://github.com/Ugesh-Praavin/bunzo/issues"
+    },
+    "keywords": [
+        "bunzo",
+        "programming",
+        "compiler",
+        "language",
+        "lsp",
+        "formatter"
+    ],
+    "license": "MIT OR Apache-2.0",
+    "galleryBanner": {
+        "color": "#1F2937",
+        "theme": "dark"
+    },
+    "icon": "images/icon.png",
+    "activationEvents": [
+        "onLanguage:bunzo"
+    ],
     "main": "./out/extension.js",
     "contributes": {
-        "languages": [{
-            "id": "bunzo",
-            "aliases": ["Bunzo", "bunzo"],
-            "extensions": [".bz"],
-            "configuration": "./language-configuration.json"
-        }],
-        "grammars": [{
-            "language": "bunzo",
-            "scopeName": "source.bz",
-            "path": "./syntaxes/bunzo.tmLanguage.json"
-        }],
+        "languages": [
+            {
+                "id": "bunzo",
+                "aliases": [
+                    "Bunzo",
+                    "bunzo"
+                ],
+                "extensions": [
+                    ".bz"
+                ],
+                "configuration": "./language-configuration.json"
+            }
+        ],
+        "grammars": [
+            {
+                "language": "bunzo",
+                "scopeName": "source.bz",
+                "path": "./syntaxes/bunzo.tmLanguage.json"
+            }
+        ],
         "configuration": {
             "type": "object",
             "title": "Bunzo configuration",

@@ -28,6 +28,7 @@
 * Automated GitHub Releases Workflow
 * Release Staging & Verification Pipeline
 * Self-contained Windows Installer
+* VS Code Extension Marketplace Preparation
 
 ## v1.0.0
 Stable Release

@@ -63,3 +63,4 @@ Desktop.ini
 
 **/node_modules/
 bunzo.exe
+*.vsix
