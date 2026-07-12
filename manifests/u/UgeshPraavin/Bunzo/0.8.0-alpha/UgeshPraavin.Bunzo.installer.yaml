@@ -7,6 +7,6 @@ InstallerType: inno
 Installers:
 - Architecture: x64
   InstallerUrl: https://github.com/Ugesh-Praavin/bunzo/releases/download/v0.8.0-alpha/bunzo-0.8.0-alpha-windows-x64-setup.exe
-  InstallerSha256: D6905E980C6727BBEBC38339793A316C728F70D24C79D7C9985CF24EC9C5CE4C
+  InstallerSha256: C33B1018451211D48815C752FBF5D65E1CFCAC15C61552956CD383DAE20F4B8F
 ManifestType: installer
 ManifestVersion: 1.12.0
