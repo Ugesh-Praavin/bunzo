@@ -1,0 +1,5 @@
+// @expect: success
+// @no-codegen
+// @stdout: 2
+import math
+print(to_int(math.sqrt(4.0)))

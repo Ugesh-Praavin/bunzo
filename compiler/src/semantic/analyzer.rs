@@ -677,7 +677,233 @@ impl SemanticAnalyzer {
         Ok(())
     }
 
+    fn pre_register_declarations(&mut self, statements: &[Statement]) -> Result<(), CompilerError> {
+        for stmt in statements {
+            match stmt {
+                Statement::FunctionDeclaration {
+                    name,
+                    params,
+                    line,
+                    column,
+                    ..
+                } => {
+                    self.current_scope.borrow_mut().define_function(
+                        name.clone(),
+                        params.len(),
+                        *line,
+                        *column,
+                    )?;
+                }
+                Statement::ClassDeclaration {
+                    name,
+                    extends,
+                    implements,
+                    is_abstract,
+                    fields,
+                    methods,
+                    line,
+                    column,
+                } => {
+                    if self.struct_defs.contains_key(name) || self.class_defs.contains_key(name) {
+                        return Err(CompilerError::DuplicateDeclaration {
+                            name: name.clone(),
+                            line: *line,
+                            column: *column,
+                        });
+                    }
+
+                    let mut seen_fields = HashSet::new();
+                    let mut field_map = HashMap::new();
+                    for field in fields {
+                        if !seen_fields.insert(&field.name) {
+                            return Err(CompilerError::DuplicateDeclaration {
+                                name: field.name.clone(),
+                                line: field.line,
+                                column: field.column,
+                            });
+                        }
+                        field_map.insert(field.name.clone(), field.visibility);
+                    }
+
+                    let mut method_map = HashMap::new();
+                    for method_stmt in methods {
+                        if let Statement::FunctionDeclaration {
+                            name: method_name,
+                            params,
+                            is_abstract: method_abstract,
+                            ..
+                        } = method_stmt
+                        {
+                            method_map.insert(
+                                method_name.clone(),
+                                MethodInfo {
+                                    arity: params.len(),
+                                    is_abstract: *method_abstract,
+                                },
+                            );
+                        }
+                    }
+
+                    let mut init_arity = 0;
+                    if let Some(m) = method_map.get("init").filter(|m| !m.is_abstract) {
+                        init_arity = m.arity;
+                    }
+
+                    self.current_scope.borrow_mut().define_function(
+                        name.clone(),
+                        init_arity,
+                        *line,
+                        *column,
+                    )?;
+
+                    self.class_defs.insert(
+                        name.clone(),
+                        ClassInfo {
+                            is_abstract: *is_abstract,
+                            extends: extends.clone(),
+                            implements: implements.clone(),
+                            fields: field_map,
+                            methods: method_map,
+                        },
+                    );
+                }
+                Statement::StructDeclaration {
+                    name,
+                    fields,
+                    line,
+                    column,
+                } => {
+                    if self.struct_defs.contains_key(name) || self.class_defs.contains_key(name) {
+                        return Err(CompilerError::DuplicateDeclaration {
+                            name: name.clone(),
+                            line: *line,
+                            column: *column,
+                        });
+                    }
+
+                    let mut seen = std::collections::HashSet::new();
+                    for field in fields {
+                        if !seen.insert(&field.name) {
+                            return Err(CompilerError::DuplicateDeclaration {
+                                name: field.name.clone(),
+                                line: field.line,
+                                column: field.column,
+                            });
+                        }
+                    }
+
+                    let field_names = fields.iter().map(|f| f.name.clone()).collect();
+                    self.struct_defs.insert(name.clone(), field_names);
+                }
+                Statement::InterfaceDeclaration {
+                    name,
+                    methods,
+                    line,
+                    column,
+                } => {
+                    if self.interface_defs.contains_key(name)
+                        || self.class_defs.contains_key(name)
+                        || self.struct_defs.contains_key(name)
+                    {
+                        return Err(CompilerError::DuplicateDeclaration {
+                            name: name.clone(),
+                            line: *line,
+                            column: *column,
+                        });
+                    }
+                    let mut method_map = HashMap::new();
+                    for sig in methods {
+                        method_map.insert(sig.name.clone(), sig.params.len());
+                    }
+                    self.interface_defs.insert(
+                        name.clone(),
+                        InterfaceInfo {
+                            methods: method_map,
+                        },
+                    );
+                }
+                Statement::EnumDeclaration {
+                    name, line, column, ..
+                } => {
+                    if self.struct_defs.contains_key(name) || self.class_defs.contains_key(name) {
+                        return Err(CompilerError::DuplicateDeclaration {
+                            name: name.clone(),
+                            line: *line,
+                            column: *column,
+                        });
+                    }
+                    self.class_defs.insert(
+                        name.clone(),
+                        ClassInfo {
+                            is_abstract: false,
+                            extends: None,
+                            implements: vec![],
+                            fields: HashMap::new(),
+                            methods: HashMap::new(),
+                        },
+                    );
+                }
+                Statement::ImportDeclaration {
+                    name,
+                    path,
+                    line,
+                    column,
+                } => {
+                    if !self.analyzed_modules.contains_key(name) {
+                        let (_, source) =
+                            crate::source::resolve_module(name, path.as_deref(), *line, *column)?;
+
+                        if self.active_imports.contains(name) {
+                            return Err(CompilerError::RuntimeException {
+                                message: format!(
+                                    "Circular dependency detected for module '{}'",
+                                    name
+                                ),
+                                line: *line,
+                                column: *column,
+                            });
+                        }
+
+                        let tokens = crate::lexer::tokenize(&source)?;
+                        let program = crate::parser::parse(tokens)?;
+
+                        let mut sub_analyzer = SemanticAnalyzer::new();
+                        sub_analyzer.analyzed_modules = self.analyzed_modules.clone();
+                        sub_analyzer.active_imports = self.active_imports.clone();
+                        sub_analyzer.active_imports.insert(name.clone());
+
+                        sub_analyzer.analyze_program(&program)?;
+
+                        for (mod_name, mod_exports) in sub_analyzer.analyzed_modules {
+                            self.analyzed_modules.insert(mod_name, mod_exports);
+                        }
+
+                        let mut exports = HashSet::new();
+                        for stmt in &program.statements {
+                            if let Statement::ExportDeclaration { name: exp_name, .. } = stmt {
+                                exports.insert(exp_name.clone());
+                            }
+                        }
+                        self.analyzed_modules.insert(name.clone(), exports);
+                    }
+
+                    self.current_scope
+                        .borrow_mut()
+                        .define(name.clone(), false, *line, *column)?;
+                }
+                Statement::ExportDeclaration { declaration, .. } => {
+                    if let Some(decl) = declaration {
+                        self.pre_register_declarations(&[*(decl.clone())])?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     fn analyze_program(&mut self, program: &Program) -> Result<(), CompilerError> {
+        self.pre_register_declarations(&program.statements)?;
         self.analyze_block(&program.statements)
     }
 
@@ -733,17 +959,15 @@ impl SemanticAnalyzer {
                 column,
                 ..
             } => {
-                // Define the function in the *enclosing* scope first, so
-                // that recursive calls inside its own body resolve.
-                self.current_scope.borrow_mut().define_function(
-                    name.clone(),
-                    params.len(),
-                    *line,
-                    *column,
-                )?;
+                if !self.current_scope.borrow().symbols.contains_key(name) {
+                    self.current_scope.borrow_mut().define_function(
+                        name.clone(),
+                        params.len(),
+                        *line,
+                        *column,
+                    )?;
+                }
 
-                // Analyze the body in a fresh scope nested under the
-                // current one, seeded with the function's parameters.
                 let function_scope =
                     Rc::new(RefCell::new(Scope::with_parent(self.current_scope.clone())));
                 for param in params {
@@ -880,52 +1104,17 @@ impl SemanticAnalyzer {
                     });
                 }
             }
-            Statement::StructDeclaration {
-                name,
-                fields,
-                line,
-                column,
-            } => {
-                if self.struct_defs.contains_key(name) || self.class_defs.contains_key(name) {
-                    return Err(CompilerError::DuplicateDeclaration {
-                        name: name.clone(),
-                        line: *line,
-                        column: *column,
-                    });
-                }
-
-                let mut seen = std::collections::HashSet::new();
-                for field in fields {
-                    if !seen.insert(&field.name) {
-                        return Err(CompilerError::DuplicateDeclaration {
-                            name: field.name.clone(),
-                            line: field.line,
-                            column: field.column,
-                        });
-                    }
-                }
-
-                let field_names = fields.iter().map(|f| f.name.clone()).collect();
-                self.struct_defs.insert(name.clone(), field_names);
-            }
+            Statement::StructDeclaration { .. } => {}
             Statement::ClassDeclaration {
                 name,
                 extends,
                 implements,
                 is_abstract,
-                fields,
+                fields: _,
                 methods,
                 line,
                 column,
             } => {
-                if self.struct_defs.contains_key(name) || self.class_defs.contains_key(name) {
-                    return Err(CompilerError::DuplicateDeclaration {
-                        name: name.clone(),
-                        line: *line,
-                        column: *column,
-                    });
-                }
-
                 if let Some(parent) = extends {
                     if !self.class_defs.contains_key(parent) {
                         return Err(CompilerError::UnknownParentClass {
@@ -936,43 +1125,33 @@ impl SemanticAnalyzer {
                     }
                 }
 
-                let mut seen_fields = HashSet::new();
-                let mut field_map = HashMap::new();
-                for field in fields {
-                    if !seen_fields.insert(&field.name) {
-                        return Err(CompilerError::DuplicateDeclaration {
-                            name: field.name.clone(),
-                            line: field.line,
-                            column: field.column,
-                        });
+                let mut init_arity = 0;
+                let info = self.class_defs.get(name).unwrap();
+                if let Some(m) = info.methods.get("init").filter(|m| !m.is_abstract) {
+                    init_arity = m.arity;
+                } else if let Some(parent) = extends {
+                    let mut curr = Some(parent.clone());
+                    while let Some(ref p_name) = curr {
+                        if let Some(p_info) = self.class_defs.get(p_name) {
+                            if let Some(m) = p_info.methods.get("init").filter(|m| !m.is_abstract) {
+                                init_arity = m.arity;
+                                break;
+                            }
+                            curr = p_info.extends.clone();
+                        } else {
+                            break;
+                        }
                     }
-                    field_map.insert(field.name.clone(), field.visibility);
                 }
-
-                let mut method_map = HashMap::new();
-                for method_stmt in methods {
-                    if let Statement::FunctionDeclaration {
-                        name: method_name,
-                        params,
-                        is_abstract: method_abstract,
-                        ..
-                    } = method_stmt
-                    {
-                        method_map.insert(
-                            method_name.clone(),
-                            MethodInfo {
-                                arity: params.len(),
-                                is_abstract: *method_abstract,
-                            },
-                        );
-                    }
+                if let Some(symbol) = self.current_scope.borrow_mut().symbols.get_mut(name) {
+                    symbol.param_count = init_arity;
                 }
 
                 let mut pending_abstract = extends
                     .as_ref()
                     .map(|p| self.abstract_methods_inherited(p))
                     .unwrap_or_default();
-                for (method_name, method_info) in &method_map {
+                for (method_name, method_info) in &info.methods {
                     if method_info.is_abstract {
                         pending_abstract.insert(method_name.clone());
                     } else {
@@ -1009,7 +1188,7 @@ impl SemanticAnalyzer {
                         });
                     };
                     for (method_name, arity) in &iface_info.methods {
-                        match method_map.get(method_name) {
+                        match info.methods.get(method_name) {
                             Some(m) if m.arity == *arity && (!m.is_abstract || *is_abstract) => {}
                             _ => {
                                 return Err(CompilerError::InterfaceNotImplemented {
@@ -1023,42 +1202,6 @@ impl SemanticAnalyzer {
                         }
                     }
                 }
-
-                let mut init_arity = 0;
-                if let Some(m) = method_map.get("init").filter(|m| !m.is_abstract) {
-                    init_arity = m.arity;
-                } else if let Some(parent) = extends {
-                    let mut curr = Some(parent.clone());
-                    while let Some(ref p_name) = curr {
-                        if let Some(p_info) = self.class_defs.get(p_name) {
-                            if let Some(m) = p_info.methods.get("init").filter(|m| !m.is_abstract) {
-                                init_arity = m.arity;
-                                break;
-                            }
-                            curr = p_info.extends.clone();
-                        } else {
-                            break;
-                        }
-                    }
-                }
-
-                self.current_scope.borrow_mut().define_function(
-                    name.clone(),
-                    init_arity,
-                    *line,
-                    *column,
-                )?;
-
-                self.class_defs.insert(
-                    name.clone(),
-                    ClassInfo {
-                        is_abstract: *is_abstract,
-                        extends: extends.clone(),
-                        implements: implements.clone(),
-                        fields: field_map,
-                        methods: method_map,
-                    },
-                );
 
                 for method_stmt in methods {
                     if let Statement::FunctionDeclaration {
@@ -1144,49 +1287,13 @@ impl SemanticAnalyzer {
                 self.analyze_expression(value)?;
             }
             Statement::ImportDeclaration {
-                name,
-                path,
-                line,
-                column,
+                name, line, column, ..
             } => {
-                if !self.analyzed_modules.contains_key(name) {
-                    let (_, source) =
-                        crate::source::resolve_module(name, path.as_deref(), *line, *column)?;
-
-                    if self.active_imports.contains(name) {
-                        return Err(CompilerError::RuntimeException {
-                            message: format!("Circular dependency detected for module '{}'", name),
-                            line: *line,
-                            column: *column,
-                        });
-                    }
-
-                    let tokens = crate::lexer::tokenize(&source)?;
-                    let program = crate::parser::parse(tokens)?;
-
-                    let mut sub_analyzer = SemanticAnalyzer::new();
-                    sub_analyzer.analyzed_modules = self.analyzed_modules.clone();
-                    sub_analyzer.active_imports = self.active_imports.clone();
-                    sub_analyzer.active_imports.insert(name.clone());
-
-                    sub_analyzer.analyze_program(&program)?;
-
-                    for (mod_name, mod_exports) in sub_analyzer.analyzed_modules {
-                        self.analyzed_modules.insert(mod_name, mod_exports);
-                    }
-
-                    let mut exports = HashSet::new();
-                    for stmt in &program.statements {
-                        if let Statement::ExportDeclaration { name: exp_name, .. } = stmt {
-                            exports.insert(exp_name.clone());
-                        }
-                    }
-                    self.analyzed_modules.insert(name.clone(), exports);
+                if self.current_scope.borrow().lookup(name).is_none() {
+                    self.current_scope
+                        .borrow_mut()
+                        .define(name.clone(), false, *line, *column)?;
                 }
-
-                self.current_scope
-                    .borrow_mut()
-                    .define(name.clone(), false, *line, *column)?;
             }
             Statement::ExportDeclaration {
                 name,
@@ -1206,34 +1313,12 @@ impl SemanticAnalyzer {
                     }
                 }
             }
-            Statement::EnumDeclaration {
-                name, line, column, ..
-            } => {
-                if self.struct_defs.contains_key(name) || self.class_defs.contains_key(name) {
-                    return Err(CompilerError::DuplicateDeclaration {
-                        name: name.clone(),
-                        line: *line,
-                        column: *column,
-                    });
-                }
-                // Register enum as a "class" with no fields so constructors resolve.
-                self.class_defs.insert(
-                    name.clone(),
-                    ClassInfo {
-                        is_abstract: false,
-                        extends: None,
-                        implements: vec![],
-                        fields: HashMap::new(),
-                        methods: HashMap::new(),
-                    },
-                );
-            }
+            Statement::EnumDeclaration { .. } => {}
             Statement::MatchStatement { subject, arms, .. } => {
                 self.analyze_expression(subject)?;
                 for arm in arms {
                     let arm_scope =
                         Rc::new(RefCell::new(Scope::with_parent(self.current_scope.clone())));
-                    // Wildcard / identifier patterns bind a variable in the arm scope.
                     if let crate::ast::MatchPattern::Identifier(binding) = &arm.pattern {
                         if binding != "_" {
                             arm_scope
@@ -1247,33 +1332,7 @@ impl SemanticAnalyzer {
                     result?;
                 }
             }
-            Statement::InterfaceDeclaration {
-                name,
-                methods,
-                line,
-                column,
-            } => {
-                if self.interface_defs.contains_key(name)
-                    || self.class_defs.contains_key(name)
-                    || self.struct_defs.contains_key(name)
-                {
-                    return Err(CompilerError::DuplicateDeclaration {
-                        name: name.clone(),
-                        line: *line,
-                        column: *column,
-                    });
-                }
-                let mut method_map = HashMap::new();
-                for sig in methods {
-                    method_map.insert(sig.name.clone(), sig.params.len());
-                }
-                self.interface_defs.insert(
-                    name.clone(),
-                    InterfaceInfo {
-                        methods: method_map,
-                    },
-                );
-            }
+            Statement::InterfaceDeclaration { .. } => {}
             Statement::SpawnStatement { expression, .. } => {
                 self.analyze_expression(expression)?;
             }

@@ -5,7 +5,7 @@ edition = "2024"
 authors = ["Ugesh Praavin D"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Ugesh-Praavin/bunzo"
-homepage = "https://bunzo.dev"
+homepage = "https://www.bunzodev.vercel.app"
 
 [lints]
 workspace = true

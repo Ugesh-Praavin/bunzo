@@ -1,0 +1,11 @@
+// @expect: success
+// @no-codegen
+// @stdout: child
+class Child extends Parent {
+    func test() {
+        print("child")
+    }
+}
+class Parent {}
+let c = Child()
+c.test()

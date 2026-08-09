@@ -57,7 +57,6 @@ jobs:
             release/portable/*
             release/checksums/*
             release/metadata/*
-            release/manifests/*
             release/notes/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

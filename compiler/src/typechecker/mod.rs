@@ -124,6 +124,8 @@ pub struct TypeChecker {
     class_implements: HashMap<String, Vec<String>>,
     interface_methods: HashMap<String, HashMap<String, Type>>,
     expected_return_type: Option<Type>,
+    active_imports: HashSet<String>,
+    checked_modules: HashSet<String>,
 }
 
 impl TypeChecker {
@@ -316,6 +318,11 @@ impl TypeChecker {
                         return_type: Box::new(ret_type),
                     };
                     self.env.borrow_mut().define(name.clone(), ty);
+                }
+                Statement::ExportDeclaration { declaration, .. } => {
+                    if let Some(decl) = declaration {
+                        self.collect_declarations(&[*(decl.clone())])?;
+                    }
                 }
                 _ => {}
             }
@@ -1229,13 +1236,7 @@ impl TypeChecker {
                     return Ok(());
                 }
 
-                let (_, source) =
-                    crate::source::resolve_module(name, path.as_deref(), *line, *column)?;
-
-                let tokens = crate::lexer::tokenize(&source)?;
-                let program = crate::parser::parse(tokens)?;
-
-                crate::typechecker::check(&program)?;
+                self.check_submodule(name, path.as_deref(), *line, *column)?;
 
                 self.env.borrow_mut().define(name.clone(), Type::Any);
                 Ok(())
@@ -1298,6 +1299,66 @@ impl TypeChecker {
         }
     }
 
+    fn check_submodule(
+        &mut self,
+        name: &str,
+        path: Option<&str>,
+        line: usize,
+        column: usize,
+    ) -> Result<(), CompilerError> {
+        if self.checked_modules.contains(name) {
+            return Ok(());
+        }
+        if self.active_imports.contains(name) {
+            return Err(CompilerError::RuntimeException {
+                message: format!("Circular dependency detected for module '{}'", name),
+                line,
+                column,
+            });
+        }
+
+        let (_, source) = crate::source::resolve_module(name, path, line, column)?;
+        let tokens = crate::lexer::tokenize(&source)?;
+        let program = crate::parser::parse(tokens)?;
+
+        let mut sub_checker = TypeChecker {
+            env: Rc::new(RefCell::new(TypeEnv::new())),
+            struct_defs: HashMap::new(),
+            class_fields: HashMap::new(),
+            class_methods: HashMap::new(),
+            class_extends: HashMap::new(),
+            class_implements: HashMap::new(),
+            interface_methods: HashMap::new(),
+            expected_return_type: None,
+            active_imports: self.active_imports.clone(),
+            checked_modules: self.checked_modules.clone(),
+        };
+        sub_checker.active_imports.insert(name.to_string());
+
+        // Register built-in functions
+        {
+            let mut e = sub_checker.env.borrow_mut();
+            let builtins = vec![
+                "len", "type", "str", "to_int", "to_float", "input", "push", "pop", "keys",
+                "values", "contains", "split", "join", "map_fn", "map_set", "map_get", "channel",
+                "send", "recv",
+            ];
+            for b_name in builtins {
+                e.define(b_name.to_string(), Type::Any);
+            }
+        }
+
+        sub_checker.collect_declarations(&program.statements)?;
+        sub_checker.check_block(&program.statements)?;
+
+        for checked in sub_checker.checked_modules {
+            self.checked_modules.insert(checked);
+        }
+        self.checked_modules.insert(name.to_string());
+
+        Ok(())
+    }
+
     fn check_block(&mut self, statements: &[Statement]) -> Result<(), CompilerError> {
         for stmt in statements {
             self.check_statement(stmt)?;
@@ -1317,6 +1378,8 @@ pub fn check(program: &Program) -> Result<(), CompilerError> {
         class_implements: HashMap::new(),
         interface_methods: HashMap::new(),
         expected_return_type: None,
+        active_imports: HashSet::new(),
+        checked_modules: HashSet::new(),
     };
 
     // Register built-in functions

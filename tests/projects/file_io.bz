@@ -1,0 +1,7 @@
+// @expect: success
+// @no-codegen
+// @stdout: file_contents
+import filesystem
+filesystem.write("temp_io.txt", "file_contents")
+print(filesystem.read("temp_io.txt"))
+filesystem.remove("temp_io.txt")

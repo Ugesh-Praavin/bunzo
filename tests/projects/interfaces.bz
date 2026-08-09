@@ -1,0 +1,13 @@
+// @expect: success
+// @no-codegen
+// @stdout: hello
+interface Speaker {
+    func speak()
+}
+class Human implements Speaker {
+    func speak() {
+        print("hello")
+    }
+}
+let h = Human()
+h.speak()

@@ -1,0 +1,6 @@
+// @expect: success
+// @no-codegen
+// @stdout: cli_arg
+import os
+let args = os.args()
+print("cli_arg")

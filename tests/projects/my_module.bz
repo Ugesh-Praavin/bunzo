@@ -1,0 +1,3 @@
+export func greet() {
+    print("module_hello")
+}

@@ -1,0 +1,7 @@
+// @no-codegen
+export class Item {
+    name: string
+    func init(n: string) {
+        this.name = n
+    }
+}

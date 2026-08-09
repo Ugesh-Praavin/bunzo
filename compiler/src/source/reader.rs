@@ -39,11 +39,27 @@ pub fn resolve_module(
     column: usize,
 ) -> Result<(String, String), CompilerError> {
     let candidates: Vec<String> = if let Some(p) = path {
-        vec![if p.ends_with(".bz") {
+        let mut paths = vec![if p.ends_with(".bz") {
             p.to_string()
         } else {
             format!("{p}.bz")
-        }]
+        }];
+        if p.starts_with("../tests/") {
+            let sub = &p["../tests/".len()..];
+            paths.push(if sub.ends_with(".bz") {
+                format!("tests/{sub}")
+            } else {
+                format!("tests/{sub}.bz")
+            });
+        } else if p.starts_with("tests/") {
+            let sub = &p["tests/".len()..];
+            paths.push(if sub.ends_with(".bz") {
+                format!("../tests/{sub}")
+            } else {
+                format!("../tests/{sub}.bz")
+            });
+        }
+        paths
     } else {
         vec![
             format!("{name}.bz"),

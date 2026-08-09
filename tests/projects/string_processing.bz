@@ -1,0 +1,8 @@
+// @expect: success
+// @no-codegen
+// @stdout: result
+import string
+let s = "re-s-ult"
+let parts = string.split(s, "-")
+let joined = string.join(parts, "")
+print(joined)

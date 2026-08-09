@@ -1,0 +1,5 @@
+// @no-codegen
+import helper_b from "../tests/projects/large_multi_file/helper_b"
+export func create_item(name: string) -> Item {
+    return helper_b.Item(name)
+}

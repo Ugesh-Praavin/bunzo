@@ -1,0 +1,6 @@
+// @expect: success
+// @no-codegen
+// @stdout: 123
+import json
+let parsed = json.decode("123")
+print(parsed)

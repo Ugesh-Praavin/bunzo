@@ -1,0 +1,3 @@
+// @expect: error BZ1015
+// @no-codegen
+import circular_import_b from "../tests/regression/circular_import_b"

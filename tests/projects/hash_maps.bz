@@ -1,0 +1,7 @@
+// @expect: success
+// @no-codegen
+// @stdout: value
+import hashmap
+let m = hashmap.new()
+hashmap.insert(m, "key", "value")
+print(hashmap.get(m, "key"))

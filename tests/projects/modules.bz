@@ -1,0 +1,5 @@
+// @expect: success
+// @no-codegen
+// @stdout: module_hello
+import my_module from "../tests/projects/my_module"
+my_module.greet()

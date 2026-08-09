@@ -1,0 +1,14 @@
+// @expect: success
+// @no-codegen
+// @stdout: Bart
+class Person {
+    name: string
+    func init(name: string) {
+        this.name = name
+    }
+    func get_name() -> string {
+        return this.name
+    }
+}
+let p = Person("Bart")
+print(p.get_name())

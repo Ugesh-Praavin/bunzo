@@ -20,7 +20,7 @@ Bunzo provides a professional Windows installer (`bunzo-<version>-windows-x64-se
 * **Automatic PATH Setup**: Installs to `C:\Program Files\Bunzo` and adds the binary directory (`C:\Program Files\Bunzo\bin`) to the system PATH.
 * **Windows Integration**: Fully registers in Windows "Apps & Features" for tracking, display size computation, and uninstallation.
 
-#### Silent Installation (for Package Managers like WinGet/Chocolatey/Scoop)
+#### Silent Installation
 To perform a completely silent, non-interactive installation:
 ```powershell
 bunzo-0.8.0-alpha-windows-x64-setup.exe /VERYSILENT /NORESTART /SUPPRESSMSGBOXES

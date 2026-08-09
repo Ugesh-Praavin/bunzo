@@ -14,7 +14,7 @@ func parse_positive(s: string) -> int {
         throw "Expected a positive number, got: " + s
     }
     return n
-}
+}  
 
 print("--- try / catch ---")
 
@@ -77,7 +77,7 @@ while i < 5 {
     try {
         if i == 3 {
             throw "hit three!"
-        }
+        } 
         print("ok: " + str(i))
     } catch err {
         print("caught at i=" + str(i) + ": " + str(err))

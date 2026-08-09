@@ -1,0 +1,6 @@
+// @expect: success
+// @no-codegen
+// @stdout: LargeItem
+import helper_a from "../tests/projects/large_multi_file/helper_a"
+let item = helper_a.create_item("LargeItem")
+print(item.name)

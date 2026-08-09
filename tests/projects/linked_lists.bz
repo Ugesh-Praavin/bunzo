@@ -1,0 +1,15 @@
+// @expect: success
+// @no-codegen
+// @stdout: 20
+class Element {
+    val: int
+    next: Element
+    func init(v: int) {
+        this.val = v
+        this.next = null
+    }
+}
+let e1 = Element(10)
+let e2 = Element(20)
+e1.next = e2
+print(e1.next.val)

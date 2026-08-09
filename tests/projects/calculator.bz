@@ -1,0 +1,10 @@
+// @expect: success
+// @no-codegen
+// @stdout: 15
+class Calculator {
+    func add(a: int, b: int) -> int {
+        return a + b
+    }
+}
+let c = Calculator()
+print(c.add(5, 10))

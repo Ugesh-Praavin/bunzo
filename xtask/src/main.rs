@@ -10,6 +10,7 @@ struct ReleaseMetadata {
     architecture: String,
     artifact_name: String,
     release_channel: String,
+    sha256: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -376,16 +377,30 @@ fn handle_dist() -> Result<(), Box<dyn std::error::Error>> {
     };
     let archive_path = portable_dir.join(&archive_name);
 
-    println!("Generating portable archive: {}...", archive_name);
+    println!("Creating portable archive...");
     if platform == "windows" {
         create_zip_archive(&staging_portable, &archive_path)?;
     } else {
         create_tar_gz(&staging_portable, &archive_path)?;
     }
+    println!("Portable archive complete.");
+
+    // Verify portable archive is valid, readable and non-empty
+    if !archive_path.exists() {
+        return Err(format!("Portable archive does not exist at {:?}", archive_path).into());
+    }
+    let metadata = fs::metadata(&archive_path)?;
+    if metadata.len() == 0 {
+        return Err(format!("Portable archive at {:?} is empty", archive_path).into());
+    }
+    // Check readability by opening the file
+    {
+        let mut _test_file = File::open(&archive_path)?;
+    }
 
     // Generate SHA256 for portable archive
-    println!("Generating SHA256 checksum for portable archive...");
     let checksum = compute_sha256(&archive_path)?;
+    println!("SHA256: {}", checksum);
     let checksum_name = format!("{}.sha256", archive_name);
     let checksum_path = checksums_dir.join(&checksum_name);
     fs::write(&checksum_path, format!("{}  {}\n", checksum, archive_name))?;
@@ -395,7 +410,7 @@ fn handle_dist() -> Result<(), Box<dyn std::error::Error>> {
         platform: platform.to_string(),
         architecture: arch.to_string(),
         kind: "portable".to_string(),
-        sha256: checksum,
+        sha256: checksum.clone(),
         size: fs::metadata(&archive_path)?.len(),
     }];
 
@@ -467,6 +482,7 @@ fn handle_dist() -> Result<(), Box<dyn std::error::Error>> {
         architecture: arch.to_string(),
         artifact_name: archive_name.clone(),
         release_channel: channel.to_string(),
+        sha256: checksum.clone(),
     };
     let meta_json = serde_json::to_string_pretty(&meta)?;
     fs::write(metadata_dir.join("release-metadata.json"), meta_json)?;
@@ -491,8 +507,29 @@ fn handle_dist() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn validate_archive_layout(
+    entries: &std::collections::HashSet<String>,
+    _platform: &str,
+    bin_name: &str,
+) -> Result<(), String> {
+    let expected_entries = [bin_name, "LICENSE", "README.md", "CHANGELOG.md"];
+    let expected_prefixes = ["examples/", "docs/", "stdlib/", "runtime/"];
+
+    for entry in &expected_entries {
+        if !entries.iter().any(|n| n == entry) {
+            return Err(format!("archive missing expected file: {}", entry));
+        }
+    }
+    for prefix in &expected_prefixes {
+        if !entries.iter().any(|n| n.starts_with(prefix)) {
+            return Err(format!("archive missing directory contents: {}", prefix));
+        }
+    }
+    Ok(())
+}
+
 fn handle_validate() -> Result<(), Box<dyn std::error::Error>> {
-    println!("Running packaging validation checks...");
+    println!("Running validation...");
 
     let version = get_version()?;
     let (platform, arch) = get_platform_info();
@@ -551,9 +588,18 @@ fn handle_validate() -> Result<(), Box<dyn std::error::Error>> {
         check_files.push(&inst_checksum_path);
     }
 
+    // 2.1 Verify file exists, is readable, and is non-empty
     for f in &check_files {
         if !f.exists() {
             return Err(format!("Validation failed: file '{}' is missing", f.display()).into());
+        }
+        let metadata = fs::metadata(f)?;
+        if metadata.len() == 0 {
+            return Err(format!("Validation failed: file '{}' is empty", f.display()).into());
+        }
+        // Test readability
+        {
+            let mut _test = File::open(f)?;
         }
     }
 
@@ -641,13 +687,54 @@ fn handle_validate() -> Result<(), Box<dyn std::error::Error>> {
         .into());
     }
 
-    // 5. Verify checksum matching
+    // 5. Verify checksum matching (Recompute and cross-check everywhere)
     let calculated_hash = compute_sha256(&archive_path)?;
+
+    // Check saved sha256 checksum file
     let saved_checksum_content = fs::read_to_string(&checksum_path)?;
     if !saved_checksum_content.contains(&calculated_hash) {
         return Err(format!(
             "Validation failed: checksum mismatch for {}. Calculated: {}, saved: {}",
             archive_name, calculated_hash, saved_checksum_content
+        )
+        .into());
+    }
+
+    // Check release-metadata.json sha256
+    let meta_sha = meta_obj["sha256"].as_str().ok_or(
+        "Validation failed: sha256 field missing or not a string in release-metadata.json",
+    )?;
+    if meta_sha != calculated_hash {
+        return Err(format!(
+            "Validation failed: SHA256 mismatch in release-metadata.json. Expected '{}', got '{}'",
+            calculated_hash, meta_sha
+        )
+        .into());
+    }
+
+    // Check manifest.json artifacts sha256
+    let artifacts_arr = manifest_obj["artifacts"]
+        .as_array()
+        .ok_or("Validation failed: artifacts field missing or not an array in manifest.json")?;
+    let mut found_artifact = false;
+    for art in artifacts_arr {
+        if art["name"].as_str() == Some(&archive_name) {
+            found_artifact = true;
+            let art_sha = art["sha256"].as_str().ok_or(
+                "Validation failed: sha256 field missing or not a string for artifact in manifest.json",
+            )?;
+            if art_sha != calculated_hash {
+                return Err(format!(
+                    "Validation failed: SHA256 mismatch for artifact '{}' in manifest.json. Expected '{}', got '{}'",
+                    archive_name, calculated_hash, art_sha
+                ).into());
+            }
+        }
+    }
+    if !found_artifact {
+        return Err(format!(
+            "Validation failed: artifact '{}' not found in manifest.json",
+            archive_name
         )
         .into());
     }
@@ -664,71 +751,36 @@ fn handle_validate() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    println!("✓ Archive checksum verified");
+
     // 6. Inspect archive contents
     println!("Inspecting archive contents...");
-    let expected_entries = [bin_name, "LICENSE", "README.md", "CHANGELOG.md"];
-    let expected_prefixes = ["examples/", "docs/", "stdlib/", "runtime/"];
-
+    let mut names = std::collections::HashSet::new();
     if platform == "windows" {
         let zip_file = File::open(&archive_path)?;
         let mut zip_archive = zip::ZipArchive::new(zip_file)?;
-        let mut names = std::collections::HashSet::new();
         for i in 0..zip_archive.len() {
             let file = zip_archive.by_index(i)?;
             names.insert(file.name().to_string());
-        }
-
-        for entry in &expected_entries {
-            if !names.iter().any(|n| n == entry) {
-                return Err(format!(
-                    "Validation failed: ZIP archive missing expected file: {}",
-                    entry
-                )
-                .into());
-            }
-        }
-        for prefix in &expected_prefixes {
-            if !names.iter().any(|n| n.starts_with(prefix)) {
-                return Err(format!(
-                    "Validation failed: ZIP archive missing directory contents: {}",
-                    prefix
-                )
-                .into());
-            }
         }
     } else {
         let tar_file = File::open(&archive_path)?;
         let tar_decoded = flate2::read::GzDecoder::new(tar_file);
         let mut tar_archive = tar::Archive::new(tar_decoded);
-        let mut names = std::collections::HashSet::new();
         for entry in tar_archive.entries()? {
             let entry = entry?;
             let path = entry.path()?;
             let path_str = path.to_str().ok_or("Invalid path name")?.replace('\\', "/");
             names.insert(path_str);
         }
-
-        for entry in &expected_entries {
-            if !names.iter().any(|n| n == entry) {
-                return Err(format!(
-                    "Validation failed: tar.gz archive missing expected file: {}",
-                    entry
-                )
-                .into());
-            }
-        }
-        for prefix in &expected_prefixes {
-            if !names.iter().any(|n| n.starts_with(prefix)) {
-                return Err(format!(
-                    "Validation failed: tar.gz archive missing directory contents: {}",
-                    prefix
-                )
-                .into());
-            }
-        }
     }
 
-    println!("Validation checks passed successfully.");
+    if let Err(e) = validate_archive_layout(&names, platform, bin_name) {
+        return Err(format!("Validation failed: {}", e).into());
+    }
+
+    println!("✓ Manifest checksum verified");
+    println!("✓ Release ready");
     Ok(())
 }
 
@@ -792,4 +844,67 @@ fn handle_merge(dir1: &str, dir2: &str, out_dir: &str) -> Result<(), Box<dyn std
     let merged_json = serde_json::to_string_pretty(&m1)?;
     fs::write(out_manifest_dir.join("manifest.json"), merged_json)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_deterministic_sort() {
+        let mut list = vec![
+            PathBuf::from("stdlib/json.bz"),
+            PathBuf::from("stdlib/math.bz"),
+            PathBuf::from("bzc.exe"),
+            PathBuf::from("LICENSE"),
+        ];
+        list.sort();
+        assert_eq!(list[0], PathBuf::from("LICENSE"));
+        assert_eq!(list[1], PathBuf::from("bzc.exe"));
+        assert_eq!(list[2], PathBuf::from("stdlib/json.bz"));
+        assert_eq!(list[3], PathBuf::from("stdlib/math.bz"));
+    }
+
+    #[test]
+    fn test_checksum_consistency() {
+        let mut file_path = std::env::temp_dir();
+        file_path.push("bunzo_test_checksum_consistency.txt");
+        fs::write(&file_path, "bunzo testing").unwrap();
+
+        let hash1 = compute_sha256(&file_path).unwrap();
+        let hash2 = compute_sha256(&file_path).unwrap();
+        assert_eq!(hash1, hash2);
+
+        // Modifying file changes hash
+        fs::write(&file_path, "bunzo testing modified").unwrap();
+        let hash3 = compute_sha256(&file_path).unwrap();
+        assert_ne!(hash1, hash3);
+
+        let _ = fs::remove_file(file_path);
+    }
+
+    #[test]
+    fn test_archive_layout_validation() {
+        let mut entries = std::collections::HashSet::new();
+        entries.insert("bzc.exe".to_string());
+        entries.insert("LICENSE".to_string());
+        entries.insert("README.md".to_string());
+        entries.insert("CHANGELOG.md".to_string());
+        entries.insert("stdlib/math.bz".to_string());
+        entries.insert("examples/hello.bz".to_string());
+        entries.insert("docs/getting_started.md".to_string());
+        entries.insert("runtime/runtime.c".to_string());
+
+        let res = validate_archive_layout(&entries, "windows", "bzc.exe");
+        assert!(res.is_ok(), "Expected layout success, got: {:?}", res);
+
+        // Missing expected file
+        entries.remove("CHANGELOG.md");
+        let res = validate_archive_layout(&entries, "windows", "bzc.exe");
+        assert!(res.is_err());
+        assert!(
+            res.unwrap_err()
+                .contains("missing expected file: CHANGELOG.md")
+        );
+    }
 }

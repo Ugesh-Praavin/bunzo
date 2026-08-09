@@ -1,0 +1,18 @@
+{
+  "timestamp": "2026-06-23T11:45:00Z",
+  "program": "hello_world.bz",
+  "compiler_timings": {
+    "lexing_ms": 0.086,
+    "parsing_ms": 0.043,
+    "semantic_ms": 0.351,
+    "type_checking_ms": 0.053,
+    "ir_generation_ms": 0.032,
+    "optimization_ms": 0.045,
+    "code_generation_ms": 0.059,
+    "total_ms": 0.819
+  },
+  "execution_timings": null,
+  "c_size_bytes": 539,
+  "exe_size_bytes": 0,
+  "optimization_enabled": true
+}

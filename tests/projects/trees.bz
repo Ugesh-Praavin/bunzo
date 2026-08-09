@@ -1,0 +1,11 @@
+// @expect: success
+// @no-codegen
+// @stdout: 10
+class Node {
+    val: int
+    func init(v: int) {
+        this.val = v
+    }
+}
+let n = Node(10)
+print(n.val)

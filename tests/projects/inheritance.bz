@@ -1,0 +1,17 @@
+// @expect: success
+// @no-codegen
+// @stdout: Child
+abstract class Parent {
+    name: string
+    abstract func test()
+}
+class Child extends Parent {
+    func init() {
+        this.name = "Child"
+    }
+    func test() {
+        print(this.name)
+    }
+}
+let c = Child()
+c.test()

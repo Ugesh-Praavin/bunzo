@@ -1,0 +1,9 @@
+// @expect: success
+// @no-codegen
+// @stdout: 3
+import vector
+let v = vector.new()
+vector.push(v, 1)
+vector.push(v, 2)
+vector.push(v, 3)
+print(vector.len(v))

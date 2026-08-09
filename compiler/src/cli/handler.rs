@@ -677,6 +677,10 @@ fn run_codegen(
     // Phase 10: Type Checking.
     crate::typechecker::check(&program).map_err(|e| CliError::Compilation(format!("{e}")))?;
 
+    if has_oop_features(&program) {
+        return Err(CliError::Compilation("error[BZ1008]: OOP features (classes, structs, interfaces, enums) are not yet supported in the C backend.".to_string()));
+    }
+
     // Lower to IR.
     let mut ir_module =
         crate::ir::lower(&program).map_err(|e| CliError::Compilation(format!("{e}")))?;
@@ -996,4 +1000,75 @@ print(\"Hello, World!\")
 
     println!("Created new Bunzo project '{}'", project_name);
     Ok(())
+}
+
+fn has_oop_features(program: &crate::ast::Program) -> bool {
+    fn check_statements(stmts: &[crate::ast::Statement]) -> bool {
+        for stmt in stmts {
+            match stmt {
+                crate::ast::Statement::ClassDeclaration { .. }
+                | crate::ast::Statement::StructDeclaration { .. }
+                | crate::ast::Statement::InterfaceDeclaration { .. }
+                | crate::ast::Statement::EnumDeclaration { .. } => return true,
+                crate::ast::Statement::IfStatement {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    if check_statements(then_branch) {
+                        return true;
+                    }
+                    if let Some(eb) = else_branch {
+                        if check_statements(eb) {
+                            return true;
+                        }
+                    }
+                }
+                crate::ast::Statement::WhileStatement { body, .. } => {
+                    if check_statements(body) {
+                        return true;
+                    }
+                }
+                crate::ast::Statement::ForStatement { body, .. } => {
+                    if check_statements(body) {
+                        return true;
+                    }
+                }
+                crate::ast::Statement::FunctionDeclaration { body, .. } => {
+                    if check_statements(body) {
+                        return true;
+                    }
+                }
+                crate::ast::Statement::TryCatch {
+                    try_block,
+                    catch_block,
+                    ..
+                } => {
+                    if check_statements(try_block) {
+                        return true;
+                    }
+                    if check_statements(catch_block) {
+                        return true;
+                    }
+                }
+                crate::ast::Statement::MatchStatement { arms, .. } => {
+                    for arm in arms {
+                        if check_statements(&arm.body) {
+                            return true;
+                        }
+                    }
+                }
+                crate::ast::Statement::ExportDeclaration { declaration, .. } => {
+                    if let Some(decl) = declaration {
+                        if check_statements(&[*(decl.clone())]) {
+                            return true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+    check_statements(&program.statements)
 }

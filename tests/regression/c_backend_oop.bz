@@ -1,0 +1,2 @@
+// @expect: error BZ1008
+class OOPCheck {}
